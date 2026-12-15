@@ -48,7 +48,7 @@
     <header class="topbar">
       <div id="brandHomeBtn" class="brand">
         <div class="brand-text">
-          <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 1.51.89-beta.2</span> <button id="btnDumpSlice" class="dump-btn hidden" type="button">Дамп</button></h1>
+          <h1 class="brand-title"><span class="la-wordmark"><span class="la-prefix">la</span><span class="la-rest">Route</span></span> <span id="appVersion" class="app-version">v 1.51.90-beta.3</span> <button id="btnDumpSlice" class="dump-btn hidden" type="button">Дамп</button></h1>
           <p id="routeMeta" class="brand-subtitle">Загрузите PDF маршрутного листа</p>
         </div>
       </div>
@@ -72,7 +72,7 @@
         <button id="btnCancelGeocode" class="btn-link" type="button">Остановить</button>
       </div>
       <div class="progress-track">
-        <div id="progressBar" class="progress-fill" style="width: 0%"></div>
+        <div id="progressBar" class="progress-fill" style="transform: scaleX(0)"></div>
       </div>
     </div>
 
@@ -304,7 +304,7 @@
       <div id="routeLoadingTitle" class="route-loading-title">Формируем маршрут...</div>
       <div id="routeLoadingSubtitle" class="route-loading-subtitle">Подготовка данных</div>
       <div class="route-loading-track">
-        <div id="routeLoadingBar" class="route-loading-fill" style="width: 10%"></div>
+        <div id="routeLoadingBar" class="route-loading-fill" style="transform: scaleX(0.1)"></div>
       </div>
       <button id="btnCancelLoading" class="btn-link route-loading-cancel" type="button">Остановить</button>
     </div>

@@ -234,7 +234,12 @@ html, body {
 .progress-fill {
   height: 100%;
   background: var(--primary);
-  transition: width 0.2s ease;
+  /* v 1.51.90: прогресс на GPU — scaleX вместо width */
+  width: 100%;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.25s ease-out;
+  will-change: transform;
 }
 
 /* Controls & Filters */
@@ -426,14 +431,17 @@ html, body {
 .traffic-marker {
   position: absolute;
   top: -3px;
+  left: 0;
   width: 13px;
   height: 13px;
   border-radius: 50%;
   background: #ffffff;
   border: 2.5px solid #0f172a;
-  transform: translateX(-50%);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-  transition: left 0.25s ease;
+  /* v 1.51.90: позиция на GPU — translateX вместо left */
+  transform: translateX(-50%);
+  transition: transform 0.25s ease;
+  will-change: transform;
 }
 
 .traffic-bottom {
@@ -968,6 +976,8 @@ html, body {
   border-radius: var(--radius);
   padding: 12px;
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  /* v 1.51.90: изоляция перерисовки карточки (absolute-потомков нет) */
+  contain: layout style paint;
 }
 
 .stop-card.is-outlier {
@@ -1399,7 +1409,12 @@ html, body {
   height: 100%;
   background: linear-gradient(90deg, #2563eb, #f43f5e);
   border-radius: 999px;
-  transition: width 0.2s ease;
+  /* v 1.51.90: прогресс на GPU — scaleX вместо width */
+  width: 100%;
+  transform: scaleX(0.1);
+  transform-origin: left center;
+  transition: transform 0.25s ease-out;
+  will-change: transform;
 }
 
 .route-loading-cancel {
@@ -2523,13 +2538,17 @@ html, body {
 
 /* кнопка «Маршрут» и зум — под рядом капсул */
 .map-floating-controls {
-  top: calc(var(--filter-h, 0px) + 14px);
-  transition: top 0.34s cubic-bezier(0.22, 1, 0.36, 1), transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+  top: 14px;
+  /* v 1.51.90: сдвиг на GPU — translateY(var(--filter-h)) вместо анимации top */
+  transform: translateY(var(--filter-h, 0px));
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 #viewMap .leaflet-top {
-  top: calc(var(--filter-h, 0px) + 14px) !important;
-  transition: top 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+  top: 14px !important;
+  /* v 1.51.90: сдвиг на GPU — translateY(var(--filter-h)) вместо анимации top */
+  transform: translateY(var(--filter-h, 0px));
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 #viewMap .leaflet-bottom {
@@ -4261,7 +4280,11 @@ button, input, select, textarea {
   height: 100%;
   background: var(--primary);
   border-radius: 999px;
-  transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+  /* v 1.51.90: прогресс на GPU — scaleX вместо width (филл пересоздаётся при рендере) */
+  width: 100%;
+  transform-origin: left center;
+  transition: transform 0.25s ease-out;
+  will-change: transform;
 }
 
 .learner-progress-note,

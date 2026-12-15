@@ -919,7 +919,7 @@ function showCenterLoader(title, subtitle, pct = 10) {
   els.routeLoadingOverlay.classList.remove('hidden');
   if (title) els.routeLoadingTitle.textContent = title;
   if (subtitle) els.routeLoadingSubtitle.textContent = subtitle;
-  els.routeLoadingBar.style.width = `${Math.max(5, Math.min(100, pct))}%`;
+  els.routeLoadingBar.style.transform = 'scaleX(' + (Math.max(5, Math.min(100, pct)) / 100).toFixed(4) + ')';
 }
 
 function hideCenterLoader() {
@@ -1094,7 +1094,7 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
         if (state.geocodeAbort !== abortCtrl) return;
         const pct = total > 0 ? Math.round((done / total) * 100) : 100;
         els.progressText.textContent = msg;
-        els.progressBar.style.width = `${pct}%`;
+        els.progressBar.style.transform = 'scaleX(' + (pct / 100).toFixed(4) + ')';
         showCenterLoader('Формируем маршрут...', msg, 20 + Math.round(pct * 0.65));
       },
       onStopGeocoded: () => {
@@ -1317,13 +1317,20 @@ function renderStatsAndFilters() {
         <button id="btnRefreshEta" class="btn-refresh-eta" type="button" title="Пересчитать на текущее время">${ic('refresh')} Обновить</button>
       </div>
       <div class="traffic-track">
-        <div class="traffic-marker" style="left:${markerPct.toFixed(0)}%;"></div>
+        <div class="traffic-marker"></div>
       </div>
       ${ivForecastHtml ? `<div class="iv-forecast">${ivForecastHtml}</div>` : ''}
       <div class="traffic-bottom" style="flex-wrap:wrap;gap:4px 8px;">
         <span>${ic('flag')} Склад: <strong>~${formatMinutesAsTime(whReturnTime)}</strong></span>
       </div>
     `;
+    // v 1.51.90: позиция маркера на GPU — translateX по ширине трека вместо left
+    const trafficTrack = els.trafficLightBar.querySelector('.traffic-track');
+    const trafficMarkerEl = els.trafficLightBar.querySelector('.traffic-marker');
+    if (trafficTrack && trafficMarkerEl) {
+      trafficMarkerEl.style.transform =
+        'translateX(' + (trafficTrack.offsetWidth * markerPct / 100).toFixed(1) + 'px) translateX(-50%)';
+    }
     const btnRefreshEta = document.getElementById('btnRefreshEta');
     if (btnRefreshEta) {
       btnRefreshEta.addEventListener('click', () => {
@@ -2624,7 +2631,7 @@ function renderAnalyticsInner() {
           if (state.geocodeAbort !== abortCtrl) return;
           const pct = total > 0 ? Math.round((done / total) * 100) : 100;
           els.progressText.textContent = msg;
-          els.progressBar.style.width = `${pct}%`;
+          els.progressBar.style.transform = 'scaleX(' + (pct / 100).toFixed(4) + ')';
         },
         onStopGeocoded: () => {
           if (state.geocodeAbort !== abortCtrl) return;
@@ -3208,7 +3215,7 @@ els.pdfInput.addEventListener('change', async (e) => {
   try {
     els.progressBanner.classList.remove('hidden');
     els.progressText.textContent = `Чтение PDF: ${file.name}...`;
-    els.progressBar.style.width = '15%';
+    els.progressBar.style.transform = 'scaleX(0.15)';
     showCenterLoader('Загружаем маршрутный лист...', `Чтение PDF: ${file.name}`, 12);
     const data = await parseRoutePdf(file);
     if (!data.orders.length) {
@@ -3846,7 +3853,7 @@ function renderLearnerModal() {
         <span>Собрано замеров: <b>${lr.samples}</b> из <b>${lr.minSamples}</b></span>
         <span class="learner-progress-pct">${pct}%</span>
       </div>
-      <div class="learner-progress-track"><div class="learner-progress-fill" style="width: ${pct}%"></div></div>
+      <div class="learner-progress-track"><div class="learner-progress-fill" style="transform: scaleX(${(pct / 100).toFixed(4)})"></div></div>
       <p class="learner-progress-note">Ассистент собирает замеры скорости на реальных переходах и уточняет время прибытия (ETA) под ваш темп: обеды и пробки отсеиваются и не портят расчёт.</p>
     </div>
     <div class="learner-kpis">
@@ -4018,7 +4025,7 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 }
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.51.89-beta.2',
+  version: 'v 1.51.90-beta.3',
   changes: [
     { v: 'v 1.050', icon: '⛽', title: 'Пробег и топливо', text: 'На вкладке «Районы» — карточка с планом и фактом: прогноз пробега и затрат на топливо по текущему маршруту, фактический пробег по мере закрытия точек (пересчёт при откате статуса), редактируемые расход и цена топлива с сохранением между сессиями.' },
     { v: 'v 1.049', icon: '🧠', title: 'Статистика темпа и прогресс смены', text: 'По нажатию на индикатор 🧠 в шапке открывается окно статистики: прогресс калибровки, средние скорости коротких и длинных перегонов, итоги смены и двухшаговый сброс обучения без системных диалогов.' },
