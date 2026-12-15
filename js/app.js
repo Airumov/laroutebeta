@@ -1900,7 +1900,13 @@ function buildPopupElement(stop) {
     );
   }
   if (stop.geocodeStatus === 'approx') {
-    badges.push(`<span class="badge badge-warning">~ Центр улицы</span>`);
+    if (stop.approx === 'nearest_house') {
+      badges.push(`<span class="badge badge-warning">~ Ближайший дом (№${escapeHtml(stop.approxHouse || '')})</span>`);
+    } else if (stop.approx === 'settlement_center') {
+      badges.push(`<span class="badge badge-warning">~ Центр н.п.</span>`);
+    } else {
+      badges.push(`<span class="badge badge-warning">~ Центр улицы</span>`);
+    }
   }
 
   const ordersHtml = stop.orders
@@ -2193,8 +2199,14 @@ function renderList() {
           `<span class="badge badge-warning">🔥 ${escapeHtml(stop.priorityReasons.join(' · '))}</span>`
         );
       }
-      if (stop.geocodeStatus === 'approx') {
-        badges.push(`<span class="badge badge-warning">~ Центр улицы</span>`);
+  if (stop.geocodeStatus === 'approx') {
+        if (stop.approx === 'nearest_house') {
+          badges.push(`<span class="badge badge-warning">~ Ближайший дом (№${escapeHtml(stop.approxHouse || '')})</span>`);
+        } else if (stop.approx === 'settlement_center') {
+          badges.push(`<span class="badge badge-warning">~ Центр н.п.</span>`);
+        } else {
+          badges.push(`<span class="badge badge-warning">~ Центр улицы</span>`);
+        }
       }
       if (stop.geocodeStatus === 'failed') {
         badges.push(`<span class="badge badge-danger">${ic('question')} Адрес не найден на карте</span>`);
@@ -4060,7 +4072,7 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 }
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.51.91-beta.4',
+  version: 'v 1.51.93-beta.6',
   changes: [
     { v: 'v 1.050', icon: '⛽', title: 'Пробег и топливо', text: 'На вкладке «Районы» — карточка с планом и фактом: прогноз пробега и затрат на топливо по текущему маршруту, фактический пробег по мере закрытия точек (пересчёт при откате статуса), редактируемые расход и цена топлива с сохранением между сессиями.' },
     { v: 'v 1.049', icon: '🧠', title: 'Статистика темпа и прогресс смены', text: 'По нажатию на индикатор 🧠 в шапке открывается окно статистики: прогресс калибровки, средние скорости коротких и длинных перегонов, итоги смены и двухшаговый сброс обучения без системных диалогов.' },
