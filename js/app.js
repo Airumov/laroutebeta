@@ -1073,6 +1073,7 @@ async function loadRouteData(data, shouldGeocode = true, options = {}) {
   if (navWasStart) navPush('route:map');
   switchTab(state.activeTab);
   initMap();
+  resetMarkerCache();
   renderAll();
   fitMapToStops();
 
@@ -1439,10 +1440,23 @@ function updateRouteButtonLabel() {
   }
 }
 
+// ---------- v 1.51.89: инкрементальные маркеры карты ----------
+let markerByStopId = new Map();
+let markerByStopIdSig = new Map();
+let warehouseMarker = null;
+let warehouseSig = '';
+// Полная очистка кэша и слоя маркеров — только при загрузке нового маршрутника
+function resetMarkerCache() {
+  if (markersLayer) markersLayer.clearLayers();
+  markerByStopId.clear();
+  markerByStopIdSig.clear();
+  warehouseMarker = null;
+  warehouseSig = '';
+}
+
 function renderMap() {
   if (!map) return;
   const reopenStopId = state.openPopupStopId;
-  markersLayer.clearLayers();
   routeLayer.clearLayers();
   outlierLinesLayer.clearLayers();
   state.openPopupStopId = reopenStopId;
@@ -1465,21 +1479,32 @@ function renderMap() {
     }
   }
 
-  // Draw warehouse marker
+  // Draw warehouse marker (v 1.51.89: инкрементально, без пересоздания на каждый рендер)
   if (state.warehouse?.lat != null && state.warehouse?.lng != null) {
-    const whIcon = L.divIcon({
-      className: '',
-      html: `<div class="warehouse-pin" title="Склад старта">${ic('warehouse')}</div>`,
-      iconSize: [34, 34],
-      iconAnchor: [17, 17]
-    });
-    const whMarker = L.marker([state.warehouse.lat, state.warehouse.lng], { icon: whIcon, zIndexOffset: 1000 });
-    whMarker.bindPopup(
-      `<div class="popup-card"><div class="popup-address">${ic('warehouse')} Постоянный склад (старт)</div><div>${escapeHtml(
-        state.warehouse.address
-      )}</div></div>`
-    );
-    whMarker.addTo(markersLayer);
+    const whKey = state.warehouse.lat.toFixed(6) + '|' + state.warehouse.lng.toFixed(6) + '|' + (state.warehouse.address || '');
+    if (warehouseMarker && warehouseSig === whKey) {
+      if (!markersLayer.hasLayer(warehouseMarker)) warehouseMarker.addTo(markersLayer);
+    } else {
+      if (warehouseMarker) markersLayer.removeLayer(warehouseMarker);
+      const whIcon = L.divIcon({
+        className: '',
+        html: `<div class="warehouse-pin" title="Склад старта">${ic('warehouse')}</div>`,
+        iconSize: [34, 34],
+        iconAnchor: [17, 17]
+      });
+      warehouseMarker = L.marker([state.warehouse.lat, state.warehouse.lng], { icon: whIcon, zIndexOffset: 1000 });
+      warehouseMarker.bindPopup(
+        `<div class="popup-card"><div class="popup-address">${ic('warehouse')} Постоянный склад (старт)</div><div>${escapeHtml(
+          state.warehouse.address
+        )}</div></div>`
+      );
+      warehouseMarker.addTo(markersLayer);
+      warehouseSig = whKey;
+    }
+  } else if (warehouseMarker) {
+    markersLayer.removeLayer(warehouseMarker);
+    warehouseMarker = null;
+    warehouseSig = '';
   }
 
   // Draw recommended route polyline (OSRM road geometry or straight fallback)
@@ -1501,6 +1526,18 @@ function renderMap() {
 
   }
   updateRouteButtonLabel();
+
+  // v 1.51.89: удаляем маркеры, которых больше нет в текущем фильтре
+  if (markerByStopId.size) {
+    const aliveIds = new Set(withCoords.map((s) => s.id));
+    for (const [mid, m] of markerByStopId) {
+      if (!aliveIds.has(mid)) {
+        markersLayer.removeLayer(m);
+        markerByStopId.delete(mid);
+        markerByStopIdSig.delete(mid);
+      }
+    }
+  }
 
   // Draw markers (with slight radial offset if multiple stops share exact same coordinates,
   // and always keep undelivered markers above delivered ones)
@@ -1545,15 +1582,34 @@ function renderMap() {
       const isMultiOrder = stop.orders.length >= 2;
       const baseSize = isMultiOrder ? 32 : state.showRouteLine ? 28 : 22;
       const size = isShortWindow ? baseSize + 5 : baseSize;
+      const isReschedule = !!(stop.hasReschedulePhone && state.workMode === 'planning');
+      const isMagnetic = !!(state.magneticTarget && state.magneticTarget.id === stop.id);
+
+      // v 1.51.89: сигнатура визуального состояния — если не изменилась, маркер не трогаем
+      const iconSig = [
+        plotLat.toFixed(6), plotLng.toFixed(6), String(size), color,
+        isShortWindow ? '1' : '0', isMultiOrder ? '1' : '0', stop.isOutlier ? '1' : '0',
+        isReschedule ? '1' : '0', isMagnetic ? '1' : '0', done ? '1' : '0', cancelled ? '1' : '0',
+        String(label)
+      ].join('|');
+
+      // Earlier-ending (and shorter) undelivered intervals always render above later ones
+      const zOffset = closed ? -500 : Math.max(100, 2200 - tInfo.end - Math.round(tInfo.duration * 0.05));
+
+      const existingMarker = markerByStopId.get(stop.id);
+      if (existingMarker && markerByStopIdSig.get(stop.id) === iconSig) {
+        existingMarker.setZIndexOffset(zOffset);
+        return;
+      }
 
       const icon = L.divIcon({
         className: '',
         html: `<div class="custom-pin ${isShortWindow ? 'is-short-window' : ''} ${
           isMultiOrder ? 'is-multi-order' : ''
         } ${stop.isOutlier ? 'is-outlier' : ''} ${
-          stop.hasReschedulePhone && state.workMode === 'planning' ? 'is-reschedule' : ''
+          isReschedule ? 'is-reschedule' : ''
         } ${
-          state.magneticTarget && state.magneticTarget.id === stop.id ? 'is-magnetic' : ''
+          isMagnetic ? 'is-magnetic' : ''
         } ${
           done ? 'is-done' : ''
         } ${cancelled ? 'is-cancelled' : ''}" style="width:${size}px;height:${size}px;background:${color};">${label}</div>`,
@@ -1561,8 +1617,16 @@ function renderMap() {
         iconAnchor: [size / 2, size / 2]
       });
 
-      // Earlier-ending (and shorter) undelivered intervals always render above later ones
-      const zOffset = closed ? -500 : Math.max(100, 2200 - tInfo.end - Math.round(tInfo.duration * 0.05));
+      if (existingMarker) {
+        // v 1.51.89: обновляем существующий маркер без пересоздания слушателей и попапа
+        const cur = existingMarker.getLatLng();
+        if (cur.lat !== plotLat || cur.lng !== plotLng) existingMarker.setLatLng([plotLat, plotLng]);
+        existingMarker.setIcon(icon);
+        existingMarker.setZIndexOffset(zOffset);
+        markerByStopIdSig.set(stop.id, iconSig);
+        if (reopenStopId && stop.id === reopenStopId) markerToReopen = existingMarker;
+        return;
+      }
 
       const marker = L.marker([plotLat, plotLng], {
         icon,
@@ -1583,6 +1647,8 @@ function renderMap() {
         }
       });
       marker.addTo(markersLayer);
+      markerByStopId.set(stop.id, marker);
+      markerByStopIdSig.set(stop.id, iconSig);
 
       if (reopenStopId && stop.id === reopenStopId) {
         markerToReopen = marker;
@@ -1710,16 +1776,25 @@ function checkSwapRisk(stop, order) {
 }
 
 // Лучший риск по точке: high приоритетнее warn
+// v 1.51.89: кэш результата по сигнатуре точки (адрес + контакты заказов + флаг детектора),
+// чтобы не гонять регулярки по базе подмен при каждом рендере карточки/попапа
+const swapRiskCache = new Map();
 function bestSwapRisk(stop) {
   if (!state || !state.swapDetector || !stop) return null;
+  const sigParts = [state.swapDetector ? '1' : '0', stop.rawAddress || ''];
+  for (const o of stop.orders || []) sigParts.push(o.comment || '', o.client || '');
+  const sig = sigParts.join('\u0001');
+  const cached = swapRiskCache.get(stop.id);
+  if (cached && cached.sig === sig) return cached.value;
   let best = null;
   for (const o of stop.orders || []) {
     const r = checkSwapRisk(stop, o);
     if (r) {
-      if (r.level === 'high') return r;
+      if (r.level === 'high') { best = r; break; }
       if (!best) best = r;
     }
   }
+  swapRiskCache.set(stop.id, { sig, value: best });
   return best;
 }
 
@@ -3475,10 +3550,12 @@ function buildDumpSlice() {
   let tz = '—';
   try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '—'; } catch (e) { /* ignore */ }
   lines.push('Язык: ' + (navigator.language || '—') + ' · пояс: ' + tz + ' · online: ' + (navigator.onLine ? 'да' : 'нет') + ' · вьюпорт: ' + window.innerWidth + '×' + window.innerHeight);
-  lines.push('Ключи localStorage (имя · размер):');
+  lines.push('Ключи localStorage laRoute (имя · размер):');
   const geoKeyNames = { routemap_geo_cache_v16: true, routemap_manual_geo_v1: true, routemap_city_bounds_v3: true };
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
+    // v 1.51.89: только ключи проекта — посторонние (аналитика и другие приложения) не выводим
+    if (!/^(laroute_|routemap_)/.test(k)) continue;
     const v = String(localStorage.getItem(k) || '');
     if (geoKeyNames[k]) {
       let cnt = '—';
@@ -3941,7 +4018,7 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 }
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.51.88-beta.1',
+  version: 'v 1.51.89-beta.2',
   changes: [
     { v: 'v 1.050', icon: '⛽', title: 'Пробег и топливо', text: 'На вкладке «Районы» — карточка с планом и фактом: прогноз пробега и затрат на топливо по текущему маршруту, фактический пробег по мере закрытия точек (пересчёт при откате статуса), редактируемые расход и цена топлива с сохранением между сессиями.' },
     { v: 'v 1.049', icon: '🧠', title: 'Статистика темпа и прогресс смены', text: 'По нажатию на индикатор 🧠 в шапке открывается окно статистики: прогресс калибровки, средние скорости коротких и длинных перегонов, итоги смены и двухшаговый сброс обучения без системных диалогов.' },
