@@ -943,6 +943,7 @@ function recalculateAnalysis() {
     (legKm) => getLearnedSpeedKmh(legKm),
     state.cancelledOrders
   );
+  mileagePlanEnsure();
 }
 
 // Load route data (from PDF or Demo)
@@ -3418,13 +3419,23 @@ function buildDumpSlice() {
   const doneCount = state.orders.filter((o) => state.doneOrders.has(o.orderId)).length;
   const doneStopsCount = state.stops.filter((s) => isStopDone(s) && !isStopCancelled(s)).length;
   const totalStopsCount = state.stops.filter((s) => !isStopCancelled(s)).length;
-  lines.push('=== 1. Пробег и топливо (план и факт) ===');
+  const fore = mileageForecastKm();
+  const foreKm = fore ? fore.totalKm : 0;
+  const foreRub = Math.round((foreKm / 100) * cfg.consumption * cfg.price);
+  const dKm = foreKm - planKm;
+  const dRub = foreRub - Math.round(planRub);
+  const deltaLabel = dKm <= -0.2 ? 'экономия' : dKm >= 0.2 ? 'перепробег' : 'по плану';
+  const signKm = (dKm > 0 ? '+' : dKm < 0 ? '−' : '') + Math.abs(dKm).toFixed(1).replace('.', ',');
+  const signRub = (dRub > 0 ? '+' : dRub < 0 ? '−' : '') + Math.abs(dRub).toLocaleString('ru-RU');
+  lines.push('=== 1. Пробег и топливо (план / пройдено / итог дня) ===');
   lines.push('Параметры авто: расход ' + cfg.consumption + ' л/100 км, цена ' + cfg.price + ' ₽/л');
   lines.push('План: ' + planKm.toFixed(1).replace('.', ',') + ' км · ' + Math.round(planRub).toLocaleString('ru-RU') + ' ₽');
   const factDoneMap = loadDoneAtMap();
   const factClosedStops = state.stops.filter((s) => !isStopCancelled(s) && isStopDone(s) && s.lat != null);
   const factWithTs = factClosedStops.filter((s) => (s.orders || []).some((o) => Number.isFinite(factDoneMap[o.orderId]))).length;
-  lines.push('Факт: ' + factKm.toFixed(1).replace('.', ',') + ' км · ' + Math.round(factRub).toLocaleString('ru-RU') + ' ₽ · с меткой времени: ' + factWithTs + ' из ' + factClosedStops.length);
+  lines.push('Пройдено: ' + factKm.toFixed(1).replace('.', ',') + ' км · ' + Math.round(factRub).toLocaleString('ru-RU') + ' ₽ · с меткой времени: ' + factWithTs + ' из ' + factClosedStops.length);
+  lines.push('Итог дня: ' + foreKm.toFixed(1).replace('.', ',') + ' км · ' + foreRub.toLocaleString('ru-RU') + ' ₽');
+  lines.push('Разница: ' + signKm + ' км · ' + signRub + ' ₽ (' + deltaLabel + ')');
   lines.push('Заказы: выполнено ' + doneCount + ' из ' + state.orders.length);
   lines.push('Точки: закрыто ' + doneStopsCount + ' из ' + totalStopsCount);
   lines.push('');
@@ -3605,7 +3616,7 @@ function buildDumpSlice() {
   try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '—'; } catch (e) { /* ignore */ }
   lines.push('Язык: ' + (navigator.language || '—') + ' · пояс: ' + tz + ' · online: ' + (navigator.onLine ? 'да' : 'нет') + ' · вьюпорт: ' + window.innerWidth + '×' + window.innerHeight);
   lines.push('Ключи localStorage laRoute (имя · размер):');
-  const geoKeyNames = { routemap_geo_cache_v16: true, routemap_manual_geo_v1: true, routemap_city_bounds_v3: true };
+  const geoKeyNames = { routemap_geo_cache_v17: true, routemap_manual_geo_v1: true, routemap_city_bounds_v3: true };
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
     // v 1.51.89: только ключи проекта — посторонние (аналитика и другие приложения) не выводим
@@ -3715,6 +3726,8 @@ const MILEAGE_PLAN_KEY = 'laroute_mileage_plan_v1';
 
 // v 1.51.88: одноразовая очистка легаси-ключа геокодера (v14)
 try { localStorage.removeItem('routemap_geo_cache_v14'); } catch (e) { /* ignore */ }
+// v 1.51.95: очистка ключа геокодера v16 (устаревшие приближения «центр улицы»)
+try { localStorage.removeItem('routemap_geo_cache_v16'); } catch (e) { /* ignore */ }
 
 function mileagePlanLoad() {
   try {
@@ -3728,33 +3741,36 @@ function mileagePlanSave(plan) {
 }
 
 // Фиксация плана один раз на сигнатуру маршрута (дата + смена/маршрут из шапки PDF).
-// До первого OSRM хранится фолбэк state.analysis.totalRouteKm (прямые перегоны);
-// после первого полного OSRM при нулевом числе закрытых точек план замораживается
-// вместе с дорожным коэффициентом (roadFactor, lockedAt) и больше не меняется
-// до загрузки другого маршрутника.
+// v 1.51.97: до первого OSRM сразу пишется первичный план (прямые перегоны x 1.35,
+// osrmLocked: false). Нулевой план не пишется вовсе — раньше он замораживался на всю
+// смену (ensure и OsrmUpdate замыкались на p.sig === sig). Первый полный OSRM
+// уточняет план (osrmLocked: true), дальше он не меняется до загрузки нового PDF.
 function mileagePlanEnsure() {
   const sig = state.meta ? getRouteProgressKey(state.meta) : null;
   if (!sig) return;
   const p = mileagePlanLoad();
-  if (p && p.sig === sig) return;
+  if (p && p.sig === sig && p.planKm > 0) return;
   const km = (state.analysis && Number.isFinite(state.analysis.totalRouteKm)) ? state.analysis.totalRouteKm : 0;
-  mileagePlanSave({ sig, planKm: km, roadFactor: null, lockedAt: Date.now(), ordersN: state.orders.length || null });
+  if (!(km > 0)) return;
+  mileagePlanSave({ sig, planKm: +(km * 1.35).toFixed(1), roadFactor: 1.35, osrmLocked: false, lockedAt: Date.now(), ordersN: state.orders.length || null });
 }
 
-// Одноразовая заморозка плана дорожным пробегом OSRM. Записывается только
-// при первом OSRM ПОЛНОГО маршрута (закрытых точек ещё 0). После перезагрузки
-// страницы или закрытия точек OSRM считается по остатку и план не перезаписывает.
+// v 1.51.97: одноразовая фиксация плана дорожным пробегом OSRM — при первом полном
+// OSRM (закрытых точек ещё 0) и незафиксированном плане (osrmLocked: false, нулевом
+// или легаси-плане без флага). После osrmLocked: true план не меняется ни при закрытии
+// точек, ни при перезагрузке страницы — до загрузки другого маршрутника.
 function mileagePlanOsrmUpdate(distanceKm) {
   const sig = state.meta ? getRouteProgressKey(state.meta) : null;
-  if (!sig || !Number.isFinite(distanceKm)) return;
-  const p = mileagePlanLoad();
-  if (p && p.sig === sig) return;
+  if (!sig || !Number.isFinite(distanceKm) || !(distanceKm > 0)) return;
   const closedNow = state.stops.filter((s) => !isStopCancelled(s) && isStopDone(s)).length;
   if (closedNow > 0) return;
+  const p = mileagePlanLoad();
+  if (p && p.sig === sig && p.osrmLocked === true && Number.isFinite(p.planKm) && p.planKm > 0) return;
   const straight = (state.analysis && Number.isFinite(state.analysis.totalRouteKm) && state.analysis.totalRouteKm > 0)
     ? state.analysis.totalRouteKm : null;
   const factor = straight ? Math.min(2.2, Math.max(1.0, distanceKm / straight)) : null;
-  mileagePlanSave({ sig, planKm: distanceKm, roadFactor: factor, lockedAt: Date.now(), ordersN: state.orders.length || null });
+  mileagePlanSave({ sig, planKm: +distanceKm.toFixed(1), roadFactor: factor, osrmLocked: true, lockedAt: Date.now(), ordersN: state.orders.length || null });
+  renderMileageCard();
 }
 
 function mileagePlanLocked() {
@@ -3826,16 +3842,73 @@ function mileageFactKm() {
   return total * mileageRoadFactor();
 }
 
+// Сквозной прогноз дня (v 1.51.94): уже пройденная цепочка закрытых точек плюс
+// оставшиеся перегоны от последней закрытой точки (или склада) через все активные
+// точки в рекомендованном порядке, плюс возврат на склад, когда он включён.
+// Полностью закрытый день учитывает дорогу обратно так же, как утренний План.
+// Итог умножается на дорожный коэффициент плана — сравнение в одних единицах.
+function mileageForecastKm() {
+  if (!state.stops.length) return null;
+  const wh = state.warehouse && state.warehouse.lat != null && state.warehouse.lng != null
+    ? { lat: state.warehouse.lat, lng: state.warehouse.lng }
+    : null;
+  const doneMap = loadDoneAtMap();
+  const closed = state.stops
+    .filter((s) => s.lat != null && s.lng != null && !isStopCancelled(s) && isStopDone(s))
+    .map((s) => {
+      const ts = (s.orders || []).map((o) => doneMap[o.orderId]).filter((t) => Number.isFinite(t));
+      return { stop: s, at: ts.length ? Math.min(...ts) : null };
+    });
+  closed.sort((a, b) => {
+    if (a.at != null && b.at != null) return a.at - b.at;
+    if (a.at != null) return -1;
+    if (b.at != null) return 1;
+    const ra = a.stop.recommendedIndex != null ? a.stop.recommendedIndex : Infinity;
+    const rb = b.stop.recommendedIndex != null ? b.stop.recommendedIndex : Infinity;
+    return ra - rb;
+  });
+  let doneLeg = 0;
+  let prev = wh;
+  for (const c of closed) {
+    const p = { lat: c.stop.lat, lng: c.stop.lng };
+    if (prev) doneLeg += mileageHaversineKm(prev, p);
+    prev = p;
+  }
+  const active = state.stops
+    .filter((s) => s.lat != null && s.lng != null && !isStopCancelled(s) && !isStopDone(s))
+    .sort((x, y) => {
+      const rx = x.recommendedIndex != null ? x.recommendedIndex : Infinity;
+      const ry = y.recommendedIndex != null ? y.recommendedIndex : Infinity;
+      return rx - ry;
+    });
+  let remainLeg = 0;
+  if (active.length) {
+    let cur = prev || wh;
+    for (const s of active) {
+      const p = { lat: s.lat, lng: s.lng };
+      if (cur) remainLeg += mileageHaversineKm(cur, p);
+      cur = p;
+    }
+    if (state.returnToWarehouse && cur && wh) remainLeg += mileageHaversineKm(cur, wh);
+  } else if (prev && wh && state.returnToWarehouse) {
+    remainLeg += mileageHaversineKm(prev, wh);
+  }
+  return { doneLegKm: doneLeg, remainLegKm: remainLeg, totalKm: (doneLeg + remainLeg) * mileageRoadFactor() };
+}
+
 function renderMileageCard() {
   const card = document.getElementById('mileageCard');
   if (!card) return;
   const cfg = mileageLoadCfg();
   mileagePlanEnsure();
   const noRoute = !state.meta;
-  const planKm = noRoute ? 0 : mileagePlanKm();
-  const factKm = noRoute ? 0 : mileageFactKm();
+  const planKmRaw = noRoute ? 0 : mileagePlanKm();
+  const fore = noRoute ? null : mileageForecastKm();
+  const foreTotalKm = fore ? fore.totalKm : 0;
+  // v 1.51.97: страховка — «План: 0,0 км» при живом маршруте не отображается никогда
+  const planKm = (planKmRaw <= 0 && foreTotalKm > 0) ? foreTotalKm : planKmRaw;
   const planRub = Math.round((planKm / 100) * cfg.consumption * cfg.price);
-  const factRub = Math.round((factKm / 100) * cfg.consumption * cfg.price);
+  const foreTotalRub = Math.round((foreTotalKm / 100) * cfg.consumption * cfg.price);
   const fmtKm = (v, unknown) => unknown ? '—' : `${v.toFixed(1).replace('.', ',')} км`;
   const fmtRub = (v) => `${v.toLocaleString('ru-RU')} ₽`;
   const elPlanKm = document.getElementById('mileagePlanKm');
@@ -3844,8 +3917,28 @@ function renderMileageCard() {
   const elFactRub = document.getElementById('mileageFactRub');
   if (elPlanKm) elPlanKm.textContent = fmtKm(planKm, noRoute);
   if (elPlanRub) elPlanRub.textContent = fmtRub(planRub);
-  if (elFactKm) elFactKm.textContent = fmtKm(factKm, noRoute);
-  if (elFactRub) elFactRub.textContent = fmtRub(factRub);
+  if (elFactKm) elFactKm.textContent = fmtKm(foreTotalKm, noRoute);
+  if (elFactRub) elFactRub.textContent = fmtRub(foreTotalRub);
+  const elDelta = document.getElementById('mileageDelta');
+  if (elDelta) {
+    if (noRoute || !fore) {
+      elDelta.textContent = '—';
+      elDelta.className = 'mileage-delta is-flat';
+    } else {
+      const deltaKm = foreTotalKm - planKm;
+      const deltaRub = foreTotalRub - planRub;
+      if (deltaKm <= -0.2) {
+        elDelta.textContent = '▼ −' + Math.abs(deltaKm).toFixed(1).replace('.', ',') + ' км · −' + Math.abs(deltaRub).toLocaleString('ru-RU') + ' ₽';
+        elDelta.className = 'mileage-delta is-save';
+      } else if (deltaKm >= 0.2) {
+        elDelta.textContent = '▲ +' + deltaKm.toFixed(1).replace('.', ',') + ' км · +' + deltaRub.toLocaleString('ru-RU') + ' ₽';
+        elDelta.className = 'mileage-delta is-over';
+      } else {
+        elDelta.textContent = '= по плану';
+        elDelta.className = 'mileage-delta is-flat';
+      }
+    }
+  }
   const cIn = document.getElementById('mileageConsumption');
   const pIn = document.getElementById('mileagePrice');
   if (cIn && document.activeElement !== cIn) cIn.value = cfg.consumption;
@@ -4072,8 +4165,9 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 }
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.51.93-beta.6',
+  version: 'v 1.51.97',
   changes: [
+    { v: 'v 1.051', icon: '🚀', title: 'Батл с алгоритмом и плавная карта', text: 'Сквозной прогноз пробега и топлива на день с индикатором экономии/перепробега против плана, ускоренная карта без лагов (Canvas-маршрут и оптимизация FPS) и точный поиск ближайшего дома для новых корпусов и пригородов.' },
     { v: 'v 1.050', icon: '⛽', title: 'Пробег и топливо', text: 'На вкладке «Районы» — карточка с планом и фактом: прогноз пробега и затрат на топливо по текущему маршруту, фактический пробег по мере закрытия точек (пересчёт при откате статуса), редактируемые расход и цена топлива с сохранением между сессиями.' },
     { v: 'v 1.049', icon: '🧠', title: 'Статистика темпа и прогресс смены', text: 'По нажатию на индикатор 🧠 в шапке открывается окно статистики: прогресс калибровки, средние скорости коротких и длинных перегонов, итоги смены и двухшаговый сброс обучения без системных диалогов.' },
     { v: 'v 1.048', icon: '🧭', title: 'Пошаговый онбординг-гид', text: 'Добавлен интерактивный гид «Как пользоваться» из 9 слайдов с визуальными примерами — открывается со стартового экрана и по кнопке «i» в шапке.' },
@@ -4083,7 +4177,6 @@ const APP_RELEASE = {
     { v: 'v 1.044', icon: '📊', title: 'Аналитика «Районов»', text: 'ползунок «Порог отклонения» с мгновенным пересчётом; «Фронт работы на день»: заказы · пакеты · штуки · сумма; часовые интервалы — единым цветом; поиск по заказам понимает номера без дефисов и пробелов' },
     { v: 'v 1.043', icon: '📞', title: 'Справочные номера и защита от подмен', text: 'телефоны КЦ Ламода, «Долями» и iBox в один клик в Настройках; в карточках и на карте — предупреждение о риске подмены заказа по базе Перми (включается тумблером)' },
     { v: 'v 1.042', icon: '🎨', title: 'Пастельные градиентные карточки', text: 'каждая точка подсвечена цветом своего интервала (лёгкий градиент), у широкой палитры — максимальный контраст; шрифт Manrope по всему приложению; умный поиск: «1234» найдёт и «12-34», и «+7 (900) 123-45-67»' },
-    { v: 'v 1.041', icon: '🧲', title: 'Магнитный фокус у подъезда (BETA)', text: 'ближайший заказ в радиусе 50 м закрепляется первым в списке с бейджем «Вы здесь» и мягкой подсветкой на карте — без уведомлений; переключатели в настройках стали классическими тумблерами' }
   ]
 };
 

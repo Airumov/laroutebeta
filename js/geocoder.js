@@ -2,7 +2,7 @@
 // 1) Instant local offline database for Perm & Kondratovo (44,995 houses)
 // 2) Online fallback (ArcGIS -> Nominatim) for rare/new buildings
 
-const CACHE_KEY = 'routemap_geo_cache_v16';
+const CACHE_KEY = 'routemap_geo_cache_v17'; // v17: сброс приближений «центр улицы», закэшированных до findNearestHouseInMap
 const MANUAL_CACHE_KEY = 'routemap_manual_geo_v1';
 const CITY_CACHE_KEY = 'routemap_city_bounds_v3';
 
@@ -637,6 +637,34 @@ export async function geocodeStops(stops, { onProgress, onStopGeocoded, signal }
     }
     const cached = cache[stop.normAddress];
     if (cached && cached.lat != null && cached.lng != null) {
+      // v 1.51.95: приближённые записи (центр улицы / центр н.п. без точного
+      // дома) перепроверяем по локальной базе, чтобы новые дома и корпуса
+      // притягивались к ближайшему дому, а не брали устаревший центр улицы
+      if (cached.approx) {
+        try {
+          const rehit = await lookupLocalDb(stop.rawAddress, detectMainCity(stops));
+          if (rehit && rehit.lat != null && (rehit.lat !== cached.lat || rehit.lng !== cached.lng)) {
+            stop.lat = rehit.lat;
+            stop.lng = rehit.lng;
+            stop.geocodeStatus = rehit.isExact ? 'exact' : 'approx';
+            stop.approx = rehit.approx || null;
+            stop.approxHouse = rehit.approxHouse || null;
+            stop.geoSrc = rehit.geoFrom || 'local_db';
+            cache[stop.normAddress] = {
+              lat: rehit.lat,
+              lng: rehit.lng,
+              approx: !rehit.isExact,
+              approxType: rehit.approx || null,
+              approxHouse: rehit.approxHouse || null
+            };
+            saveJson(CACHE_KEY, cache);
+            if (onStopGeocoded) onStopGeocoded(stop);
+            continue;
+          }
+        } catch {
+          // не удалось перепроверить — кэш остаётся как есть
+        }
+      }
       stop.lat = cached.lat;
       stop.lng = cached.lng;
       stop.geocodeStatus = cached.approx ? 'approx' : 'cached';

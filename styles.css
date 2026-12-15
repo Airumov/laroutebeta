@@ -4476,6 +4476,38 @@ button, input, select, textarea {
   white-space: nowrap;
 }
 
+/* Индикатор экономии/перепробега относительно замороженного Плана (v 1.51.94) */
+.mileage-delta {
+  margin-top: 5px;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 3px 7px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mileage-delta.is-save {
+  color: #16a34a;
+  background: #dcfce7;
+}
+
+.mileage-delta.is-over {
+  color: #dc2626;
+  background: #fee2e2;
+}
+
+.mileage-delta.is-flat {
+  color: var(--text-muted);
+  background: var(--surface);
+}
+
 .mileage-settings {
   margin-top: 10px;
   display: flex;
