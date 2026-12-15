@@ -285,6 +285,8 @@ let markersLayer = null;
 let routeLayer = null;
 let outlierLinesLayer = null;
 let pvzLayer = null; // справочный слой ПВЗ — отдельно от клиентских маркеров
+let routeCanvasRenderer = null; // v 1.51.91: аппаратный canvas-рендерер для линий маршрута
+let pvzMarkersById = new Map(); // v 1.51.91: инкрементальные маркеры ПВЗ
 let mapSearchMarker = null;
 
 function initMap() {
@@ -306,6 +308,11 @@ function initMap() {
   routeLayer = L.layerGroup().addTo(map);
   markersLayer = L.layerGroup().addTo(map);
   pvzLayer = L.layerGroup().addTo(map);
+  // v 1.51.91: аппаратный canvas-рендерер для линий маршрута и выбросов
+  routeCanvasRenderer = L.canvas({ padding: 0.5 });
+  // v 1.51.91: ПВЗ — перерисовка по видимой области при сдвиге/зуме карты
+  map.on('moveend', renderPvzLayer);
+  map.on('zoomend', renderPvzLayer);
 
   map.on('popupopen', () => {
     document.getElementById('viewMap')?.classList.add('has-open-popup');
@@ -378,20 +385,43 @@ function getOrderedWaypoints() {
 }
 
 // v 1.51.88: точечное обновление линии маршрута и метки кнопки без полного renderMap
+// v 1.51.91: прореживание геометрии OSRM для отрисовки — шаг >= minStepMeters,
+// первую и последнюю точку сохраняем всегда; дистанция distanceKm не меняется
+function thinOsrmCoords(coords, minStepMeters = 15) {
+  if (!Array.isArray(coords) || coords.length < 3) return coords;
+  const out = [coords[0]];
+  let last = coords[0];
+  const mPerDeg = 111320;
+  for (let i = 1; i < coords.length; i++) {
+    const p = coords[i];
+    const dx = (p[1] - last[1]) * mPerDeg * Math.cos((p[0] * Math.PI) / 180);
+    const dy = (p[0] - last[0]) * mPerDeg;
+    if (Math.hypot(dx, dy) >= minStepMeters) {
+      out.push(p);
+      last = p;
+    }
+  }
+  if (out[out.length - 1] !== coords[coords.length - 1]) out.push(coords[coords.length - 1]);
+  return out;
+}
+
 function updateRouteOverlayOnly() {
   if (routeLayer) routeLayer.clearLayers();
   if (state.showRouteLine) {
     const wps = getOrderedWaypoints();
     if (wps.length > 1) {
+      const osrmCoords = state.osrmRoute?.drawCoords || state.osrmRoute?.coords;
       const polyCoords =
-        state.osrmRoute?.coords?.length > 1
-          ? state.osrmRoute.coords
+        osrmCoords?.length > 1
+          ? osrmCoords
           : wps.map((p) => [p.lat, p.lng]);
       L.polyline(polyCoords, {
         color: '#2563eb',
         weight: 4,
         opacity: 0.8,
-        dashArray: state.osrmRoute?.coords ? null : '6, 6'
+        dashArray: state.osrmRoute?.coords ? null : '6, 6',
+        renderer: routeCanvasRenderer,
+        smoothFactor: 2.0
       }).addTo(routeLayer);
     }
   }
@@ -412,6 +442,8 @@ async function updateRoadRoute() {
   const res = await fetchRoadRoute(waypoints);
   state.osrmLoading = false;
   state.osrmRoute = res;
+  // v 1.51.91: прореженная геометрия для отрисовки — один проход на ответ OSRM
+  if (res && Array.isArray(res.coords)) res.drawCoords = thinOsrmCoords(res.coords, 15);
   if (res && Number.isFinite(res.distanceKm)) mileagePlanOsrmUpdate(res.distanceKm);
   updateRouteOverlayOnly();
   renderMileageCard();
@@ -1480,7 +1512,7 @@ function renderMap() {
             [state.analysis.center.lat, state.analysis.center.lng],
             [stop.lat, stop.lng]
           ],
-          { color: '#dc2626', weight: 2, dashArray: '6, 6', opacity: 0.7 }
+          { color: '#dc2626', weight: 2, dashArray: '6, 6', opacity: 0.7, renderer: routeCanvasRenderer }
         ).addTo(outlierLinesLayer);
       }
     }
@@ -1518,16 +1550,19 @@ function renderMap() {
   if (state.showRouteLine) {
     const waypoints = getOrderedWaypoints();
     if (waypoints.length > 1) {
+      const osrmCoords = state.osrmRoute?.drawCoords || state.osrmRoute?.coords;
       const polyCoords =
-        state.osrmRoute?.coords?.length > 1
-          ? state.osrmRoute.coords
+        osrmCoords?.length > 1
+          ? osrmCoords
           : waypoints.map((p) => [p.lat, p.lng]);
 
       L.polyline(polyCoords, {
         color: '#2563eb',
         weight: 4,
         opacity: 0.8,
-        dashArray: state.osrmRoute?.coords ? null : '6, 6'
+        dashArray: state.osrmRoute?.coords ? null : '6, 6',
+        renderer: routeCanvasRenderer,
+        smoothFactor: 2.0
       }).addTo(routeLayer);
     }
 
@@ -4025,7 +4060,7 @@ if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.
 }
 const SEEN_VERSION_KEY = 'laroute_seen_version_v1';
 const APP_RELEASE = {
-  version: 'v 1.51.90-beta.3',
+  version: 'v 1.51.91-beta.4',
   changes: [
     { v: 'v 1.050', icon: '⛽', title: 'Пробег и топливо', text: 'На вкладке «Районы» — карточка с планом и фактом: прогноз пробега и затрат на топливо по текущему маршруту, фактический пробег по мере закрытия точек (пересчёт при откате статуса), редактируемые расход и цена топлива с сохранением между сессиями.' },
     { v: 'v 1.049', icon: '🧠', title: 'Статистика темпа и прогресс смены', text: 'По нажатию на индикатор 🧠 в шапке открывается окно статистики: прогресс калибровки, средние скорости коротких и длинных перегонов, итоги смены и двухшаговый сброс обучения без системных диалогов.' },
@@ -4338,11 +4373,25 @@ if (els.mapSearchInput) {
 
 function renderPvzLayer() {
   if (!pvzLayer) return;
-  pvzLayer.clearLayers();
-  if (!state.showPvz || !state.pvzPoints.length) return;
-  // ПВЗ пока заведены только для Перми — не рисуем поверх карт других городов
-  if (state.stops.length > 0 && detectMainCity(state.stops).toLowerCase() !== 'пермь') return;
-  for (const p of state.pvzPoints) {
+  // v 1.51.91: инкрементальные маркеры ПВЗ — диф по видимой области и зуму,
+  // без clearLayers: попап открытого ПВЗ не гаснет, пока маркер в кадре
+  let desired = [];
+  if (state.showPvz && state.pvzPoints.length && map) {
+    const notPerm = state.stops.length > 0 && detectMainCity(state.stops).toLowerCase() !== 'пермь';
+    if (!notPerm && map.getZoom() >= 12) {
+      const bounds = map.getBounds().pad(0.25);
+      desired = state.pvzPoints.filter((p) => bounds.contains([p.lat, p.lon]));
+    }
+  }
+  const desiredIds = new Set(desired.map((p) => p.id));
+  for (const [pid, m] of pvzMarkersById) {
+    if (!desiredIds.has(pid)) {
+      pvzLayer.removeLayer(m);
+      pvzMarkersById.delete(pid);
+    }
+  }
+  for (const p of desired) {
+    if (pvzMarkersById.has(p.id)) continue;
     const icon = L.divIcon({
       className: '',
       html: `<div class="pvz-pin" title="ПВЗ">${ic('box')}</div>`,
@@ -4360,6 +4409,7 @@ function renderPvzLayer() {
       </div>`
     );
     marker.addTo(pvzLayer);
+    pvzMarkersById.set(p.id, marker);
   }
 }
 
