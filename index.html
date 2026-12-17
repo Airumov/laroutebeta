@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>laRoute переехал — la-route.ru</title>
-<meta http-equiv="refresh" content="6;url=https://la-route.ru/">
+<title>У laRoute новый дом — la-route.ru</title>
+<meta http-equiv="refresh" content="16;url=https://la-route.ru/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🚚%3C/text%3E%3C/svg%3E">
 <style>
   :root { color-scheme: dark; }
@@ -37,11 +37,11 @@
 <body>
 <div class="card">
   <div class="logo">🚚</div>
-  <h1>laRoute переехал</h1>
-  <p>Приложение теперь живёт на новом домене:<br><span class="accent">la-route.ru</span></p>
-  <a class="btn" href="https://la-route.ru/">Перейти на la-route.ru</a>
-  <div class="timer">Автопереход через <b id="sec">6</b>…</div>
-  <p class="hint">Обновите закладку или «ярлык на главном экране» — старый адрес больше не используется.</p>
+  <h1>У laRoute новый дом!</h1>
+  <p>Приложение переехало по новому адресу:<br><span class="accent">la-route.ru</span><br>всё на месте, ничего не сломалось — просто теперь нам там уютнее.</p>
+  <a class="btn" href="https://la-route.ru/">Открыть la-route.ru</a>
+  <div class="timer">Отвезём в новый дом через <b id="sec">15</b>…</div>
+  <p class="hint">Обновите закладку или «ярлык на главном экране» — чтобы новый дом всегда был под рукой.</p>
 </div>
 <script>
   // Чистим следы прежнего PWA: снимаем все service workers и кэши,
@@ -56,7 +56,7 @@
       ks.forEach(function (k) { caches.delete(k); });
     });
   }
-  var sec = 6;
+  var sec = 15;
   var el = document.getElementById('sec');
   var t = setInterval(function () {
     sec -= 1;
